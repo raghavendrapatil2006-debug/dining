@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dining Philosophers — OS Visualization</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #111318;
+    --border: #1e2330;
+    --accent: #00e5ff;
+    --accent2: #ff4b6e;
+    --accent3: #ffd166;
+    --accent4: #06ffa5;
+    --thinking: #4a90d9;
+    --hungry: #ff8c42;
+    --eating: #06ffa5;
+    --deadlock: #ff4b6e;
+    --text: #e8ecf4;
+    --muted: #6b7280;
+    --fork-free: #2d3748;
+    --fork-held: #00e5ff;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* GRID NOISE BACKGROUND */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: 
+      linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .container { position: relative; z-index: 1; max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+  /* HEADER */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 32px; padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .logo { display: flex; align-items: center; gap: 12px; }
+  .logo-icon {
+    width: 42px; height: 42px; border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), #0080ff);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px;
+  }
+  h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }
+  h1 span { color: var(--accent); }
+  .badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 4px; padding: 4px 10px;
+  }
+
+  /* MAIN LAYOUT */
+  .main-grid { display: grid; grid-template-columns: 1fr 380px; gap: 20px; }
+
+  /* VISUALIZATION PANEL */
+  .viz-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px;
+    position: relative;
+    overflow: hidden;
+  }
+  .viz-panel::before {
+    content: '';
+    position: absolute;
+    top: -60px; right: -60px;
+    width: 200px; height: 200px;
+    background: radial-gradient(circle, rgba(0,229,255,0.06) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .section-title {
+    font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 20px; display: flex; align-items: center; gap: 8px;
+  }
+  .section-title::before {
+    content: ''; width: 3px; height: 14px; background: var(--accent); border-radius: 2px;
+  }
+
+  /* TABLE CANVAS */
+  #tableCanvas {
+    display: block; width: 100%; max-width: 480px;
+    margin: 0 auto;
+  }
+
+  /* PHILOSOPHER CARDS */
+  .phil-grid {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 20px;
+  }
+  .phil-card {
+    background: #0d0f14;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 8px;
+    text-align: center;
+    transition: all 0.3s ease;
+    position: relative;
+    overflow: hidden;
+  }
+  .phil-card::after {
+    content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px;
+    background: var(--thinking); border-radius: 0 0 10px 10px;
+    transition: background 0.3s;
+  }
+  .phil-card.thinking::after { background: var(--thinking); }
+  .phil-card.hungry::after { background: var(--hungry); animation: pulse-bar 0.8s ease-in-out infinite alternate; }
+  .phil-card.eating::after { background: var(--eating); }
+  .phil-card.deadlocked::after { background: var(--deadlock); animation: pulse-bar 0.4s ease-in-out infinite alternate; }
+
+  @keyframes pulse-bar { from { opacity: 0.4; } to { opacity: 1; } }
+
+  .phil-name { font-size: 10px; color: var(--muted); font-family: 'JetBrains Mono', monospace; margin-bottom: 4px; }
+  .phil-emoji { font-size: 22px; display: block; margin: 4px 0; }
+  .phil-state {
+    font-size: 9px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .phil-card.thinking .phil-state { color: var(--thinking); }
+  .phil-card.hungry .phil-state { color: var(--hungry); }
+  .phil-card.eating .phil-state { color: var(--eating); }
+  .phil-card.deadlocked .phil-state { color: var(--deadlock); }
+  .phil-forks { font-size: 9px; color: var(--muted); margin-top: 4px; font-family: 'JetBrains Mono', monospace; }
+
+  /* RIGHT PANEL */
+  .right-panel { display: flex; flex-direction: column; gap: 16px; }
+
+  .panel-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+  }
+
+  /* CONTROLS */
+  .controls { display: flex; flex-direction: column; gap: 12px; }
+
+  label { font-size: 12px; color: var(--muted); font-family: 'JetBrains Mono', monospace; margin-bottom: 4px; display: block; }
+
+  .input-row { display: flex; gap: 8px; align-items: center; }
+
+  input[type="number"], select {
+    background: #0d0f14; border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; padding: 8px 12px;
+    font-family: 'JetBrains Mono', monospace; font-size: 13px;
+    outline: none; transition: border-color 0.2s;
+    width: 100%;
+  }
+  input[type="number"]:focus, select:focus { border-color: var(--accent); }
+  select option { background: #111318; }
+
+  .btn {
+    border: none; border-radius: 8px; padding: 10px 16px;
+    font-family: 'Syne', sans-serif; font-weight: 700; font-size: 13px;
+    cursor: pointer; transition: all 0.2s; letter-spacing: 0.3px;
+  }
+  .btn-primary {
+    background: var(--accent); color: #0a0c10; flex: 1;
+  }
+  .btn-primary:hover { background: #33eaff; transform: translateY(-1px); }
+  .btn-primary:disabled { background: #1e2330; color: var(--muted); cursor: not-allowed; transform: none; }
+  .btn-secondary {
+    background: var(--border); color: var(--text); flex: 1;
+  }
+  .btn-secondary:hover { background: #2a3040; }
+  .btn-danger { background: rgba(255,75,110,0.15); color: var(--accent2); border: 1px solid rgba(255,75,110,0.3); }
+  .btn-danger:hover { background: rgba(255,75,110,0.25); }
+  .btn-warn { background: rgba(255,209,102,0.15); color: var(--accent3); border: 1px solid rgba(255,209,102,0.3); }
+  .btn-warn:hover { background: rgba(255,209,102,0.25); }
+
+  .speed-row { display: flex; align-items: center; gap: 10px; }
+  input[type="range"] {
+    -webkit-appearance: none; flex: 1; height: 4px;
+    background: var(--border); border-radius: 2px; outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--accent); cursor: pointer;
+  }
+
+  /* STATUS LOG */
+  #log {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px;
+    max-height: 180px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  #log::-webkit-scrollbar { width: 4px; }
+  #log::-webkit-scrollbar-track { background: transparent; }
+  #log::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .log-entry { padding: 3px 6px; border-radius: 4px; }
+  .log-entry.think { color: var(--thinking); }
+  .log-entry.eat { color: var(--eating); }
+  .log-entry.hungry { color: var(--hungry); }
+  .log-entry.deadlock { color: var(--deadlock); background: rgba(255,75,110,0.08); }
+  .log-entry.starve { color: var(--accent3); }
+  .log-entry.info { color: var(--muted); }
+  .log-entry.prevent { color: var(--accent4); }
+  .log-ts { color: #3a4050; margin-right: 6px; }
+
+  /* FORK STATUS */
+  .fork-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .fork-chip {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px;
+    padding: 4px 10px; border-radius: 20px; font-weight: 600;
+    transition: all 0.3s;
+    border: 1px solid;
+  }
+  .fork-chip.free { background: rgba(45,55,72,0.5); color: var(--muted); border-color: var(--border); }
+  .fork-chip.held { background: rgba(0,229,255,0.1); color: var(--accent); border-color: rgba(0,229,255,0.3); }
+  .fork-chip.contested { background: rgba(255,75,110,0.1); color: var(--accent2); border-color: rgba(255,75,110,0.3); animation: pulse-bar 0.5s infinite alternate; }
+
+  /* INFO TABS */
+  .tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+  .tab {
+    font-size: 11px; font-weight: 700; padding: 6px 12px; border-radius: 6px;
+    cursor: pointer; letter-spacing: 0.5px; border: 1px solid transparent;
+    font-family: 'JetBrains Mono', monospace; transition: all 0.2s;
+    color: var(--muted); background: transparent; border-color: var(--border);
+  }
+  .tab.active { background: var(--accent); color: #0a0c10; border-color: var(--accent); }
+
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+
+  .info-block {
+    background: #0d0f14; border-radius: 8px; padding: 12px;
+    font-size: 12px; line-height: 1.7; color: #9aa3b2; margin-bottom: 10px;
+  }
+  .info-block strong { color: var(--text); }
+  .info-block .tag {
+    display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: 1px;
+    text-transform: uppercase; padding: 2px 8px; border-radius: 4px; margin-bottom: 6px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .tag.danger { background: rgba(255,75,110,0.15); color: var(--accent2); }
+  .tag.warn { background: rgba(255,140,66,0.15); color: var(--hungry); }
+  .tag.ok { background: rgba(6,255,165,0.1); color: var(--accent4); }
+  .tag.info { background: rgba(0,229,255,0.1); color: var(--accent); }
+
+  /* STATS ROW */
+  .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+  .stat-box {
+    background: #0d0f14; border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px; text-align: center;
+  }
+  .stat-num { font-size: 24px; font-weight: 800; font-family: 'JetBrains Mono', monospace; }
+  .stat-label { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-top: 2px; }
+
+  /* DEADLOCK OVERLAY */
+  #deadlockOverlay {
+    display: none;
+    position: absolute; inset: 0; border-radius: 16px;
+    background: rgba(255,75,110,0.04);
+    border: 2px solid rgba(255,75,110,0.4);
+    pointer-events: none;
+    animation: deadlock-flash 0.8s ease-in-out infinite alternate;
+    z-index: 10;
+  }
+  @keyframes deadlock-flash {
+    from { border-color: rgba(255,75,110,0.2); box-shadow: none; }
+    to { border-color: rgba(255,75,110,0.7); box-shadow: inset 0 0 30px rgba(255,75,110,0.1); }
+  }
+  #deadlockOverlay.show { display: block; }
+
+  .deadlock-badge {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    background: var(--accent2); color: white; font-weight: 800; font-size: 11px;
+    padding: 4px 14px; border-radius: 20px; letter-spacing: 1px;
+    animation: bounce 0.5s ease-in-out infinite alternate;
+    z-index: 11; display: none;
+  }
+  @keyframes bounce { from { transform: translateX(-50%) translateY(0); } to { transform: translateX(-50%) translateY(-3px); } }
+  .deadlock-badge.show { display: block; }
+
+  /* TIMELINE */
+  .timeline-wrap { overflow-x: auto; }
+  #timeline {
+    font-family: 'JetBrains Mono', monospace; font-size: 10px;
+    border-collapse: collapse; white-space: nowrap; width: 100%;
+  }
+  #timeline th {
+    padding: 4px 8px; color: var(--muted); text-align: center;
+    border-bottom: 1px solid var(--border);
+  }
+  #timeline td {
+    padding: 4px 8px; text-align: center;
+    border: 1px solid rgba(30,35,48,0.5);
+  }
+  #timeline .row-label { color: var(--muted); text-align: left; padding-left: 10px; font-size: 10px; }
+  .cell-think { background: rgba(74,144,217,0.15); color: var(--thinking); }
+  .cell-hungry { background: rgba(255,140,66,0.15); color: var(--hungry); }
+  .cell-eating { background: rgba(6,255,165,0.12); color: var(--eating); }
+  .cell-dead { background: rgba(255,75,110,0.15); color: var(--accent2); }
+
+  /* Responsive */
+  @media (max-width: 900px) {
+    .main-grid { grid-template-columns: 1fr; }
+    .phil-grid { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- HEADER -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">🍽️</div>
+      <div>
+        <h1>Dining <span>Philosophers</span></h1>
+        <div style="font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace;margin-top:2px;">OS Synchronization Visualization · E.W. Dijkstra, 1965</div>
+      </div>
+    </div>
+    <div class="badge">Category 3 · Synchronization</div>
+  </header>
+
+  <div class="main-grid">
+
+    <!-- LEFT: VISUALIZATION -->
+    <div>
+      <div class="viz-panel" id="vizPanel">
+        <div id="deadlockOverlay"></div>
+        <div class="deadlock-badge" id="deadlockBadge">⚠ DEADLOCK DETECTED</div>
+
+        <div class="section-title">Round Table Visualization</div>
+        <canvas id="tableCanvas" width="480" height="480"></canvas>
+
+        <div class="phil-grid" id="philGrid"></div>
+
+        <div class="stats-row" id="statsRow">
+          <div class="stat-box">
+            <div class="stat-num" id="statEat" style="color:var(--eating)">0</div>
+            <div class="stat-label">Total Meals</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="statWait" style="color:var(--hungry)">0</div>
+            <div class="stat-label">Total Waits</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="statDeadlock" style="color:var(--deadlock)">0</div>
+            <div class="stat-label">Deadlocks</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TIMELINE -->
+      <div class="viz-panel" style="margin-top:16px;">
+        <div class="section-title">Execution Timeline</div>
+        <div class="timeline-wrap">
+          <table id="timeline">
+            <thead id="timelineHead"></thead>
+            <tbody id="timelineBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: CONTROLS + INFO -->
+    <div class="right-panel">
+
+      <!-- CONTROLS -->
+      <div class="panel-box">
+        <div class="section-title">Simulation Controls</div>
+        <div class="controls">
+          <div>
+            <label>Number of Philosophers</label>
+            <input type="number" id="numPhil" value="5" min="3" max="8">
+          </div>
+          <div>
+            <label>Prevention Algorithm</label>
+            <select id="algo">
+              <option value="none">None (Risk of Deadlock)</option>
+              <option value="asymmetric" selected>Asymmetric (Odd picks Right first)</option>
+              <option value="maxn1">Allow Max N−1 Philosophers</option>
+              <option value="atomic">Atomic Fork Pickup (Monitor)</option>
+            </select>
+          </div>
+          <div>
+            <label>Think Time Range (ms)</label>
+            <div class="input-row">
+              <input type="number" id="thinkMin" value="800" min="100" max="5000" style="flex:1">
+              <span style="color:var(--muted);font-size:12px">–</span>
+              <input type="number" id="thinkMax" value="2000" min="100" max="5000" style="flex:1">
+            </div>
+          </div>
+          <div>
+            <label>Eat Time Range (ms)</label>
+            <div class="input-row">
+              <input type="number" id="eatMin" value="500" min="100" max="5000" style="flex:1">
+              <span style="color:var(--muted);font-size:12px">–</span>
+              <input type="number" id="eatMax" value="1500" min="100" max="5000" style="flex:1">
+            </div>
+          </div>
+          <div>
+            <label>Simulation Speed</label>
+            <div class="speed-row">
+              <span style="font-size:10px;color:var(--muted)">0.5×</span>
+              <input type="range" id="speedSlider" min="1" max="5" value="3">
+              <span style="font-size:10px;color:var(--muted)">5×</span>
+              <span id="speedVal" style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--accent);min-width:24px">3×</span>
+            </div>
+          </div>
+          <div class="input-row" style="gap:8px">
+            <button class="btn btn-primary" id="startBtn" onclick="startSim()">▶ Start</button>
+            <button class="btn btn-secondary" id="pauseBtn" onclick="togglePause()" disabled>⏸ Pause</button>
+          </div>
+          <div class="input-row" style="gap:8px">
+            <button class="btn btn-warn" onclick="forceDeadlock()">💀 Force Deadlock</button>
+            <button class="btn btn-danger" onclick="resetSim()">↺ Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- FORK STATUS -->
+      <div class="panel-box">
+        <div class="section-title">Fork Status</div>
+        <div class="fork-row" id="forkRow"></div>
+      </div>
+
+      <!-- INFO TABS -->
+      <div class="panel-box">
+        <div class="tabs">
+          <button class="tab active" onclick="switchTab('states')">States</button>
+          <button class="tab" onclick="switchTab('deadlock')">Deadlock</button>
+          <button class="tab" onclick="switchTab('prevent')">Prevention</button>
+        </div>
+
+        <div class="tab-content active" id="tab-states">
+          <div class="info-block">
+            <div class="tag info">💭 THINKING</div><br>
+            <strong>Not using any resources.</strong> The philosopher is not hungry yet. Duration is random. Other philosophers are unaffected.
+          </div>
+          <div class="info-block">
+            <div class="tag warn">😋 HUNGRY</div><br>
+            <strong>Wants to eat but waiting for both forks.</strong> Risk of starvation if neighbors keep eating. May block indefinitely without prevention.
+          </div>
+          <div class="info-block">
+            <div class="tag ok">🍽️ EATING</div><br>
+            <strong>Holds LEFT and RIGHT fork.</strong> Releases both when done. Max ⌊N/2⌋ philosophers can eat simultaneously.
+          </div>
+        </div>
+
+        <div class="tab-content" id="tab-deadlock">
+          <div class="info-block">
+            <div class="tag danger">Coffman's 4 Conditions</div><br>
+            All four must hold simultaneously for deadlock:<br><br>
+            <strong>1. Mutual Exclusion</strong> — Only one philosopher can hold a fork at a time.<br>
+            <strong>2. Hold & Wait</strong> — Holds one fork while waiting for the other.<br>
+            <strong>3. No Preemption</strong> — Forks can't be forcibly taken away.<br>
+            <strong>4. Circular Wait</strong> — P0→P1→P2→P3→P4→P0, each waits for the next.
+          </div>
+          <div class="info-block">
+            <div class="tag warn">⏳ Starvation</div><br>
+            A philosopher may never get to eat if neighbors repeatedly acquire forks before them. Different from deadlock — progress still happens, just not for the starved philosopher.
+          </div>
+        </div>
+
+        <div class="tab-content" id="tab-prevent">
+          <div class="info-block">
+            <div class="tag ok">01 · Asymmetric</div><br>
+            Odd-indexed philosophers pick <strong>RIGHT fork first</strong>; others pick LEFT. Breaks the circular wait condition. Simplest fix, no extra semaphores.
+          </div>
+          <div class="info-block">
+            <div class="tag ok">02 · Max N−1</div><br>
+            At most N−1 philosophers allowed at the table simultaneously. At least one can always eat. Uses a semaphore counter to limit entry.
+          </div>
+          <div class="info-block">
+            <div class="tag ok">03 · Atomic Pickup</div><br>
+            A philosopher either picks <strong>both forks atomically</strong>, or neither (monitor-based). No partial acquisition. Starvation-free variant possible (Chandy/Misra algorithm).
+          </div>
+        </div>
+      </div>
+
+      <!-- LOG -->
+      <div class="panel-box">
+        <div class="section-title">Event Log</div>
+        <div id="log"></div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── CONFIG & STATE ───────────────────────────────────────────────────────────
+const NAMES = ['Plato','Aristotle','Descartes','Kant','Socrates','Hume','Leibniz','Locke'];
+const EMOJIS_STATE = { thinking: '💭', hungry: '😋', eating: '🍽️', deadlocked: '💀' };
+const PHIL_COLORS = ['#4a90d9','#ff8c42','#06ffa5','#c084fc','#ff4b6e','#ffd166','#38bdf8','#f472b6'];
+
+let N = 5;
+let forks = [];        // 0=free, philosopher index if held
+let philState = [];    // 'thinking'|'hungry'|'eating'|'deadlocked'
+let philForkL = [];    // left fork index held? bool
+let philForkR = [];    // right fork index held? bool
+let timers = [];
+let meals = [];
+let waits = [];
+let deadlockCount = 0;
+let totalMeals = 0;
+let totalWaits = 0;
+let running = false;
+let paused = false;
+let speed = 3;
+let deadlocked = false;
+let starvationCounters = [];
+let timelineData = [];   // [tick][phil] = state
+let tick = 0;
+let tickTimer = null;
+let algo = 'asymmetric';
+
+// ─── INIT ─────────────────────────────────────────────────────────────────────
+function initSim() {
+  N = Math.max(3, Math.min(8, parseInt(document.getElementById('numPhil').value) || 5));
+  algo = document.getElementById('algo').value;
+  forks = new Array(N).fill(-1);
+  philState = new Array(N).fill('thinking');
+  philForkL = new Array(N).fill(false);
+  philForkR = new Array(N).fill(false);
+  timers = new Array(N).fill(null);
+  meals = new Array(N).fill(0);
+  waits = new Array(N).fill(0);
+  starvationCounters = new Array(N).fill(0);
+  deadlockCount = 0; totalMeals = 0; totalWaits = 0;
+  deadlocked = false; tick = 0;
+  timelineData = [];
+  document.getElementById('deadlockOverlay').classList.remove('show');
+  document.getElementById('deadlockBadge').classList.remove('show');
+  buildPhilGrid();
+  buildForkRow();
+  clearLog();
+  log('info', `Simulation initialized: ${N} philosophers, algorithm: ${algoLabel()}`);
+  drawTable();
+  updateStats();
+  buildTimeline();
+}
+
+function algoLabel() {
+  const m = { none:'None (No prevention)', asymmetric:'Asymmetric', maxn1:'Max N−1', atomic:'Atomic Pickup' };
+  return m[algo];
+}
+
+function buildPhilGrid() {
+  const g = document.getElementById('philGrid');
+  g.innerHTML = '';
+  for(let i=0;i<N;i++) {
+    const d = document.createElement('div');
+    d.className = 'phil-card thinking';
+    d.id = `phil-card-${i}`;
+    d.innerHTML = `
+      <div class="phil-name">P${i}</div>
+      <span class="phil-emoji" id="phil-emoji-${i}">💭</span>
+      <div class="phil-state" id="phil-state-${i}">THINKING</div>
+      <div class="phil-forks" id="phil-forks-${i}">F:—</div>
+    `;
+    g.appendChild(d);
+  }
+}
+
+function buildForkRow() {
+  const r = document.getElementById('forkRow');
+  r.innerHTML = '';
+  for(let i=0;i<N;i++) {
+    const c = document.createElement('div');
+    c.className = 'fork-chip free';
+    c.id = `fork-chip-${i}`;
+    c.textContent = `F${i} FREE`;
+    r.appendChild(c);
+  }
+}
+
+// ─── SIMULATION LOOP ──────────────────────────────────────────────────────────
+function startSim() {
+  if(running) return;
+  initSim();
+  running = true; paused = false;
+  document.getElementById('startBtn').disabled = true;
+  document.getElementById('pauseBtn').disabled = false;
+  for(let i=0;i<N;i++) scheduleThink(i);
+  tickTimer = setInterval(() => { if(!paused) { recordTick(); } }, 1000/speed);
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('pauseBtn').textContent = paused ? '▶ Resume' : '⏸ Pause';
+}
+
+function resetSim() {
+  running = false; paused = false;
+  timers.forEach(t => { if(t) clearTimeout(t); });
+  if(tickTimer) clearInterval(tickTimer);
+  initSim();
+  document.getElementById('startBtn').disabled = false;
+  document.getElementById('pauseBtn').disabled = true;
+  document.getElementById('pauseBtn').textContent = '⏸ Pause';
+}
+
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function getTime(type) {
+  const s = speed;
+  if(type === 'think') {
+    const mn = parseInt(document.getElementById('thinkMin').value)||800;
+    const mx = parseInt(document.getElementById('thinkMax').value)||2000;
+    return randInt(mn, mx) / s;
+  } else {
+    const mn = parseInt(document.getElementById('eatMin').value)||500;
+    const mx = parseInt(document.getElementById('eatMax').value)||1500;
+    return randInt(mn, mx) / s;
+  }
+}
+
+function scheduleThink(i) {
+  if(!running || paused && false) return;
+  setPhilState(i, 'thinking');
+  starvationCounters[i] = 0;
+  timers[i] = setTimeout(() => {
+    if(!running) return;
+    setPhilState(i, 'hungry');
+    totalWaits++; waits[i]++;
+    log('hungry', `P${i} (${NAMES[i]}) is hungry, waiting for forks…`);
+    tryEat(i);
+  }, getTime('think'));
+}
+
+// Attempt to pick up forks according to algo
+function tryEat(i) {
+  if(!running || philState[i] !== 'hungry') return;
+  const L = i, R = (i+1) % N;
+
+  if(algo === 'asymmetric') {
+    // odd picks right first
+    const first = (i % 2 === 1) ? R : L;
+    const second = (i % 2 === 1) ? L : R;
+    if(forks[first] === -1) {
+      forks[first] = i;
+      if(i % 2 === 1) philForkR[i] = true; else philForkL[i] = true;
+      updateForkChip(first);
+      if(forks[second] === -1) {
+        forks[second] = i;
+        if(i % 2 === 1) philForkL[i] = true; else philForkR[i] = true;
+        updateForkChip(second);
+        startEating(i);
+      } else {
+        starvationCounters[i]++;
+        checkStarvation(i);
+        timers[i] = setTimeout(() => tryEat(i), 300/speed);
+      }
+    } else {
+      starvationCounters[i]++;
+      checkStarvation(i);
+      timers[i] = setTimeout(() => tryEat(i), 300/speed);
+    }
+  } else if(algo === 'atomic') {
+    if(forks[L] === -1 && forks[R] === -1) {
+      forks[L] = i; forks[R] = i;
+      philForkL[i] = true; philForkR[i] = true;
+      updateForkChip(L); updateForkChip(R);
+      startEating(i);
+    } else {
+      starvationCounters[i]++;
+      checkStarvation(i);
+      timers[i] = setTimeout(() => tryEat(i), 300/speed);
+    }
+  } else if(algo === 'maxn1') {
+    const eating = philState.filter(s => s === 'eating').length;
+    if(eating < N-1 && forks[L] === -1 && forks[R] === -1) {
+      forks[L] = i; forks[R] = i;
+      philForkL[i] = true; philForkR[i] = true;
+      updateForkChip(L); updateForkChip(R);
+      startEating(i);
+    } else {
+      starvationCounters[i]++;
+      checkStarvation(i);
+      timers[i] = setTimeout(() => tryEat(i), 300/speed);
+    }
+  } else {
+    // No prevention — greedy, deadlock-prone
+    if(forks[L] === -1) {
+      forks[L] = i; philForkL[i] = true;
+      updateForkChip(L);
+      if(forks[R] === -1) {
+        forks[R] = i; philForkR[i] = true;
+        updateForkChip(R);
+        startEating(i);
+      } else {
+        starvationCounters[i]++;
+        checkStarvation(i);
+        checkDeadlock();
+        timers[i] = setTimeout(() => tryEat(i), 400/speed);
+      }
+    } else {
+      starvationCounters[i]++;
+      checkStarvation(i);
+      checkDeadlock();
+      timers[i] = setTimeout(() => tryEat(i), 400/speed);
+    }
+  }
+  updatePhilCard(i);
+  drawTable();
+}
+
+function startEating(i) {
+  setPhilState(i, 'eating');
+  totalMeals++; meals[i]++;
+  log('eat', `P${i} (${NAMES[i]}) is eating 🍽️ (meal #${meals[i]})`);
+  updatePhilCard(i);
+  drawTable();
+  timers[i] = setTimeout(() => {
+    if(!running) return;
+    releaseForks(i);
+    scheduleThink(i);
+  }, getTime('eat'));
+}
+
+function releaseForks(i) {
+  const L = i, R = (i+1) % N;
+  if(philForkL[i]) { forks[L] = -1; philForkL[i] = false; updateForkChip(L); }
+  if(philForkR[i]) { forks[R] = -1; philForkR[i] = false; updateForkChip(R); }
+  log('think', `P${i} (${NAMES[i]}) released forks, back to thinking`);
+  if(deadlocked) resolveDeadlock();
+}
+
+function checkDeadlock() {
+  // Every philosopher hungry, every fork held by someone waiting
+  if(philState.every(s => s === 'hungry' || s === 'deadlocked')) {
+    if(forks.every(f => f !== -1)) {
+      if(!deadlocked) {
+        deadlocked = true;
+        deadlockCount++;
+        for(let i=0;i<N;i++) setPhilState(i, 'deadlocked');
+        document.getElementById('deadlockOverlay').classList.add('show');
+        document.getElementById('deadlockBadge').classList.add('show');
+        log('deadlock', `⚠ DEADLOCK! All ${N} philosophers are waiting — circular hold & wait detected!`);
+        updateStats();
+        drawTable();
+        // Auto-resolve after 3s
+        setTimeout(resolveDeadlock, 3000/speed);
+      }
+    }
+  }
+}
+
+function resolveDeadlock() {
+  deadlocked = false;
+  document.getElementById('deadlockOverlay').classList.remove('show');
+  document.getElementById('deadlockBadge').classList.remove('show');
+  // Release all forks
+  for(let i=0;i<N;i++) {
+    forks[i] = -1; philForkL[i] = false; philForkR[i] = false;
+    updateForkChip(i);
+  }
+  log('prevent', `✓ Deadlock resolved — all forks released, simulation resuming`);
+  for(let i=0;i<N;i++) scheduleThink(i);
+}
+
+function checkStarvation(i) {
+  if(starvationCounters[i] >= 12) {
+    log('starve', `⏳ P${i} (${NAMES[i]}) may be STARVING — waited ${starvationCounters[i]} times without eating!`);
+    starvationCounters[i] = 0;
+  }
+}
+
+function forceDeadlock() {
+  if(!running) { startSim(); }
+  // Override algo to none and force all hungry
+  const oldAlgo = algo;
+  algo = 'none';
+  // Stop all timers, set all hungry with left fork held
+  timers.forEach(t => clearTimeout(t));
+  for(let i=0;i<N;i++) {
+    setPhilState(i,'hungry');
+    forks[i] = i;
+    philForkL[i] = true; philForkR[i] = false;
+    updateForkChip(i);
+    updatePhilCard(i);
+  }
+  log('deadlock','💀 Forced deadlock: every philosopher holds their left fork waiting for right!');
+  checkDeadlock();
+  drawTable();
+  setTimeout(() => { algo = oldAlgo; }, 4000);
+}
+
+// ─── RENDERING ────────────────────────────────────────────────────────────────
+function setPhilState(i, s) {
+  philState[i] = s;
+  updatePhilCard(i);
+}
+
+function updatePhilCard(i) {
+  const card = document.getElementById(`phil-card-${i}`);
+  if(!card) return;
+  card.className = `phil-card ${philState[i]}`;
+  document.getElementById(`phil-emoji-${i}`).textContent = EMOJIS_STATE[philState[i]] || '💭';
+  document.getElementById(`phil-state-${i}`).textContent = philState[i].toUpperCase();
+  const fl = philForkL[i] ? `F${i}` : '—';
+  const fr = philForkR[i] ? `F${(i+1)%N}` : '—';
+  document.getElementById(`phil-forks-${i}`).textContent = `L:${fl} R:${fr}`;
+  updateStats();
+}
+
+function updateForkChip(fi) {
+  const c = document.getElementById(`fork-chip-${fi}`);
+  if(!c) return;
+  if(forks[fi] === -1) {
+    c.className = 'fork-chip free';
+    c.textContent = `F${fi} FREE`;
+  } else {
+    // contested if the right neighbor also wants it
+    const holder = forks[fi];
+    c.className = 'fork-chip held';
+    c.textContent = `F${fi} → P${holder}`;
+  }
+}
+
+function updateStats() {
+  document.getElementById('statEat').textContent = totalMeals;
+  document.getElementById('statWait').textContent = totalWaits;
+  document.getElementById('statDeadlock').textContent = deadlockCount;
+}
+
+// ─── CANVAS TABLE ─────────────────────────────────────────────────────────────
+function drawTable() {
+  const canvas = document.getElementById('tableCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const cx = W/2, cy = H/2, R = 160, fR = 108;
+
+  ctx.clearRect(0,0,W,H);
+
+  // Table
+  ctx.save();
+  const grad = ctx.createRadialGradient(cx,cy,20,cx,cy,R-30);
+  grad.addColorStop(0, '#1a1f2e');
+  grad.addColorStop(1, '#111318');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(cx,cy,R-20,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#1e2330'; ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+
+  // Table label
+  ctx.fillStyle = '#2a3050';
+  ctx.font = 'bold 12px JetBrains Mono, monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('ROUND TABLE', cx, cy-8);
+  ctx.fillStyle = '#1e2847';
+  ctx.font = '10px JetBrains Mono, monospace';
+  ctx.fillText(`N = ${N} philosophers`, cx, cy+10);
+
+  // Draw forks
+  for(let fi=0; fi<N; fi++) {
+    const ang = (2*Math.PI/N) * fi - Math.PI/2 + Math.PI/N;
+    const fx = cx + fR * Math.cos(ang);
+    const fy = cy + fR * Math.sin(ang);
+
+    const held = forks[fi] !== -1;
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(ang + Math.PI/2);
+
+    // Fork glyph
+    ctx.font = '16px serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.globalAlpha = held ? 1 : 0.4;
+    ctx.fillStyle = held ? '#00e5ff' : '#4a5568';
+    ctx.fillText('🍴', 0, 0);
+    ctx.restore();
+
+    // Fork label
+    ctx.fillStyle = held ? '#00e5ff' : '#374151';
+    ctx.font = '9px JetBrains Mono, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`F${fi}`, fx, fy + 14);
+  }
+
+  // Draw philosophers
+  for(let i=0; i<N; i++) {
+    const ang = (2*Math.PI/N) * i - Math.PI/2;
+    const px = cx + R * Math.cos(ang);
+    const py = cy + R * Math.sin(ang);
+
+    const s = philState[i];
+    const col = s==='thinking'?'#4a90d9':s==='hungry'?'#ff8c42':s==='eating'?'#06ffa5':'#ff4b6e';
+
+    // Glow
+    if(s === 'eating') {
+      ctx.save();
+      const g = ctx.createRadialGradient(px,py,0,px,py,32);
+      g.addColorStop(0, 'rgba(6,255,165,0.18)');
+      g.addColorStop(1, 'rgba(6,255,165,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(px,py,32,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+    if(s === 'deadlocked') {
+      ctx.save();
+      const g = ctx.createRadialGradient(px,py,0,px,py,32);
+      g.addColorStop(0, 'rgba(255,75,110,0.2)');
+      g.addColorStop(1, 'rgba(255,75,110,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(px,py,32,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Circle
+    ctx.beginPath(); ctx.arc(px,py,22,0,Math.PI*2);
+    ctx.fillStyle = '#0d0f14'; ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
+
+    // Emoji
+    ctx.font = '18px serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(EMOJIS_STATE[s]||'💭', px, py-1);
+
+    // Name
+    ctx.fillStyle = col;
+    ctx.font = 'bold 9px JetBrains Mono, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const labelR = R + 26;
+    const lx = cx + labelR * Math.cos(ang);
+    const ly = cy + labelR * Math.sin(ang);
+    ctx.fillText(`P${i}`, lx, ly-5);
+    ctx.fillStyle = '#6b7280';
+    ctx.font = '8px JetBrains Mono, monospace';
+    ctx.fillText(NAMES[i], lx, ly+5);
+
+    // Lines to forks held
+    if(philForkL[i]) {
+      const fang = (2*Math.PI/N)*i - Math.PI/2 + Math.PI/N;
+      const fxi = cx + fR * Math.cos(fang), fyi = cy + fR * Math.sin(fang);
+      ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(fxi,fyi);
+      ctx.strokeStyle = 'rgba(0,229,255,0.4)'; ctx.lineWidth = 1; ctx.setLineDash([3,3]);
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    if(philForkR[i]) {
+      const fang = (2*Math.PI/N)*((i+1)%N) - Math.PI/2 + Math.PI/N;
+      const fxi = cx + fR * Math.cos(fang), fyi = cy + fR * Math.sin(fang);
+      ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(fxi,fyi);
+      ctx.strokeStyle = 'rgba(0,229,255,0.4)'; ctx.lineWidth = 1; ctx.setLineDash([3,3]);
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+}
+
+// ─── TIMELINE ─────────────────────────────────────────────────────────────────
+const MAX_TICKS = 20;
+
+function recordTick() {
+  tick++;
+  const snap = philState.map(s => s);
+  timelineData.push(snap);
+  if(timelineData.length > MAX_TICKS) timelineData.shift();
+  buildTimeline();
+}
+
+function buildTimeline() {
+  const head = document.getElementById('timelineHead');
+  const body = document.getElementById('timelineBody');
+  const tlen = timelineData.length;
+  head.innerHTML = '<tr><th>Philosopher</th>' + Array.from({length:tlen},(_,i)=>`<th>T${i}</th>`).join('') + '</tr>';
+  body.innerHTML = '';
+  for(let p=0;p<N;p++) {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td class="row-label">P${p} ${NAMES[p]}</td>` +
+      timelineData.map(snap => {
+        const s = snap[p] || 'thinking';
+        const cell = s==='thinking'?'Think':s==='hungry'?'Hungry':s==='eating'?'Eating':'Dead';
+        const cls = s==='thinking'?'cell-think':s==='hungry'?'cell-hungry':s==='eating'?'cell-eating':'cell-dead';
+        return `<td class="${cls}">${cell}</td>`;
+      }).join('');
+    body.appendChild(row);
+  }
+}
+
+// ─── LOG ──────────────────────────────────────────────────────────────────────
+function log(type, msg) {
+  const logEl = document.getElementById('log');
+  const d = document.createElement('div');
+  d.className = `log-entry ${type}`;
+  const ts = new Date().toLocaleTimeString('en',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  d.innerHTML = `<span class="log-ts">[${ts}]</span>${msg}`;
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+  // keep log from growing too large
+  while(logEl.children.length > 80) logEl.removeChild(logEl.firstChild);
+}
+function clearLog() { document.getElementById('log').innerHTML = ''; }
+
+// ─── TABS ─────────────────────────────────────────────────────────────────────
+function switchTab(id) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  document.getElementById('tab-'+id).classList.add('active');
+  event.target.classList.add('active');
+}
+
+// ─── SPEED SLIDER ─────────────────────────────────────────────────────────────
+document.getElementById('speedSlider').addEventListener('input', function() {
+  speed = parseInt(this.value);
+  document.getElementById('speedVal').textContent = speed + '×';
+  if(tickTimer) { clearInterval(tickTimer); tickTimer = setInterval(() => { if(!paused) recordTick(); }, 1000/speed); }
+});
+
+// ─── BOOT ─────────────────────────────────────────────────────────────────────
+initSim();
+drawTable();
+</script>
+</body>
+</html>
